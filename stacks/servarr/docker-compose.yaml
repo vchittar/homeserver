@@ -1,0 +1,534 @@
+# =============================================================================
+#  servarr — the media automation stack
+# =============================================================================
+#  Lives at:  /volume1/docker/servarr/docker-compose.yaml
+#  Start:     cd /volume1/docker/servarr && docker compose up -d
+#  Guide:     docs/04-media-stack.md, docs/03-vpn-gluetun.md
+#
+#  Two kinds of containers live here:
+#   1. Containers that share gluetun's network (network_mode: service:gluetun).
+#      All of their traffic goes through the VPN. Their web UIs are published
+#      on gluetun's "ports:" list, NOT on their own.
+#   2. Containers on the normal servarrnetwork bridge with a fixed IP.
+#
+#  Every user/group/timezone value comes from .env (copy .env.example).
+# =============================================================================
+
+volumes:
+  soulsync_database:
+    driver: local
+
+networks:
+  servarrnetwork:
+    name: servarrnetwork          # other stacks join this by name (external: true)
+    ipam:
+      config:
+        - subnet: 172.39.0.0/24   # fixed so containers can have static IPs
+
+services:
+  # ---------------------------------------------------------------------------
+  # gluetun — VPN client. Everything with network_mode: service:gluetun rides
+  # through this tunnel. If gluetun is down, those containers have NO network
+  # (that is the point: no leaks).
+  # ---------------------------------------------------------------------------
+  gluetun:
+    image: qmcgaw/gluetun
+    # Pinned on purpose: "never" means `docker compose pull` will not update it.
+    # Updating gluetun recreates every container that shares its network, so do
+    # it deliberately (see docs/13-operations.md → "Updating gluetun").
+    pull_policy: never
+    container_name: gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.2
+    ports:
+      # Web UIs of the containers that live inside gluetun's network.
+      - 8080:8080     # qBittorrent web UI
+      - 6881:6881     # qBittorrent listen port (the real one is synced by qbt-port-sync)
+      - 8989:8989     # Sonarr
+      - 7878:7878     # Radarr
+      - 6767:6767     # Bazarr
+      - 8008:8008     # SoulSync web UI
+      - 8888:8888     # SoulSync Spotify OAuth callback
+      - 8889:8889     # SoulSync Tidal OAuth callback
+      - 5030:5030     # slskd web UI
+      - 5031:5031     # slskd web UI (https)
+      - 50300:50300   # slskd Soulseek listen port
+      - 8282:8282     # qbit_manage web UI
+      - 5577:5577     # Comic Library Utilities (CLU)
+      - 25600:25600   # Komga
+      - 4567:4567     # Suwayomi
+      # Leftovers for services that no longer run; safe to remove.
+      - 6789:6789     # nzbget (removed)
+      - 25565:25565   # minecraft vanilla (commented out below)
+      - 25566:25566   # minecraft modded (commented out below)
+      - 6868:6868     # profilarr (commented out below)
+      - 8383:8383     # sabnzbd (removed)
+      - 8090:8090     # comicarr (retired)
+    volumes:
+      - ./gluetun:/gluetun          # servers list + forwarded_port file live here
+    env_file:
+      - .env                        # OPENVPN_USER / OPENVPN_PASSWORD etc.
+    environment:
+      - VPN_SERVICE_PROVIDER=protonvpn
+      - VPN_TYPE=openvpn
+      # Port forwarding lets peers connect IN to qBittorrent/slskd = much faster.
+      - VPN_PORT_FORWARDING=on
+      - VPN_PORT_FORWARDING_PROVIDER=protonvpn
+      - VPN_PORT_FORWARDING_STATUS_FILE=/gluetun/forwarded_port
+      # Only P2P servers support NAT-PMP port forwarding on ProtonVPN. A wider
+      # country list = more eligible servers = fewer "stuck on one bad node" days.
+      - SERVER_COUNTRIES=Netherlands,Switzerland,Romania,Sweden,Spain,Poland,Finland,Iceland
+      - PORT_FORWARD_ONLY=on
+      # Subnets that may be reached WITHOUT going through the VPN:
+      # the docker bridge, your LAN, and Tailscale's CGNAT range.
+      - FIREWALL_OUTBOUND_SUBNETS=172.39.0.0/24,${LAN_SUBNET},100.64.0.0/10
+      - VPN_IPV6_S6_ROUTING=off
+      - VPN_INTERFACE_MTU=1400
+      - OPENVPN_MSSFIX=1300
+      # DNS: plain resolvers fixed slow-start timeouts. Queries still travel inside the tunnel.
+      - DNS_UPSTREAM_RESOLVER_TYPE=plain
+      - DNS_UPSTREAM_PLAIN_ADDRESSES=1.1.1.1:53,8.8.8.8:53
+      - DNS_KEEP_NAMESERVER=off
+      - DOT=off
+      - DNS_UPDATE_PERIOD=0
+      - BLOCK_MALICIOUS=off
+      # Give the tunnel time to come up before the health check restarts it.
+      - HEALTH_RESTART_VPN=on
+      - HEALTH_VPN_DURATION_INITIAL=120s
+    healthcheck:
+      test: ping -c 1 www.google.com || exit 1
+      interval: 20s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # qBittorrent — the torrent client. VPN only.
+  # ---------------------------------------------------------------------------
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    labels:
+      - deunhealth.restart.on.unhealthy=true   # deunhealth restarts it if the health check fails
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - WEBUI_PORT=8080                         # must match gluetun's 8080 mapping
+      - TORRENTING_PORT=${FIREWALL_VPN_INPUT_PORTS}
+    volumes:
+      - ./qbittorrent:/config
+      - /volume1/Media/Torrents:/Media/Torrents
+      # One mount per library folder. Paths inside the container mirror the host.
+      - /volume1/Media/Movies:/volume1/Media/Movies
+      - "/volume1/Media/TV Shows:/volume1/Media/TVShows"
+      - /volume1/Media/Anime:/volume1/Media/Anime
+      - /volume1/Media/Animation:/volume1/Media/Animation
+      - /volume1/Media/Music:/volume1/Media/Music
+      - /volume1/Media/Comics:/volume1/Media/Comics
+      - /volume1/Media/Manga:/volume1/Media/Manga
+      # + one line per extra language library, e.g.:
+      # - "/volume1/Media/<Language> Movies:/volume1/Media/<Language>Movies"
+      # - "/volume1/Media/<Language> Shows:/volume1/Media/<Language>Shows"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+    healthcheck:
+      test: curl -fsS -m 5 -o /dev/null http://127.0.0.1:8080/api/v2/app/version || exit 1
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+
+  # ---------------------------------------------------------------------------
+  # qbt-port-sync — ProtonVPN gives a NEW forwarded port on every reconnect.
+  # This tiny loop copies gluetun's port into qBittorrent every 60s.
+  # Script: ./qbt-port-sync.sh
+  # ---------------------------------------------------------------------------
+  qbt-port-sync:
+    image: curlimages/curl:latest
+    container_name: qbt-port-sync
+    restart: unless-stopped
+    # curl image runs as uid 100 by default, which the NAS's folder ACLs block
+    # from reading ./gluetun. Root inside the container is needed to read it.
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/scripts/qbt-port-sync.sh"]
+    volumes:
+      - ./gluetun:/gluetun:ro
+      - ./qbt-port-sync.sh:/scripts/qbt-port-sync.sh:ro
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+      qbittorrent:
+        condition: service_started
+    network_mode: service:gluetun
+
+  # ---------------------------------------------------------------------------
+  # deunhealth — restarts containers labelled deunhealth.restart.on.unhealthy=true
+  # when their health check fails.
+  # ---------------------------------------------------------------------------
+  deunhealth:
+    image: qmcgaw/deunhealth
+    container_name: deunhealth
+    network_mode: "none"
+    environment:
+      - LOG_LEVEL=info
+      - HEALTH_SERVER_ADDRESS=127.0.0.1:9999
+      - TZ=${TZ}
+    restart: always
+    volumes:
+      # Docker socket access = root on the host. Only trusted images get it.
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # ---------------------------------------------------------------------------
+  # Prowlarr — manages indexers and hands them to Sonarr/Radarr/etc.
+  # Not behind the VPN: indexer searches come from your home IP.
+  # ---------------------------------------------------------------------------
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./prowlarr:/config
+      - /volume1/Media:/Media
+    restart: unless-stopped
+    ports:
+      - 9696:9696
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.3
+
+  # ---------------------------------------------------------------------------
+  # Sonarr (TV) and Radarr (movies).
+  # ONE /Media mount is what makes hardlinks work: download and library are on
+  # the same mount, so "import" is instant and uses no extra space.
+  # ---------------------------------------------------------------------------
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    restart: unless-stopped
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./sonarr:/config
+      - /volume1/Media:/Media
+      # "linkfarm": read-only symlinks that recreate the OLD paths stored in
+      # Sonarr's database, so nothing had to be re-imported after the move to /Media.
+      - ./linkfarm/sonarr:/volume1/Media:ro
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    restart: unless-stopped
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./radarr:/config
+      - /volume1/Media:/Media
+      - ./linkfarm/radarr:/volume1/Media:ro
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  # ---------------------------------------------------------------------------
+  # Music: slskd (Soulseek client) + SoulSync (discovery/automation on top).
+  # ---------------------------------------------------------------------------
+  slskd:
+    image: slskd/slskd
+    container_name: slskd
+    restart: unless-stopped
+    environment:
+      - SLSKD_REMOTE_CONFIGURATION=true
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./slskd:/app
+      - ./soulsync/downloads:/app/downloads
+      - /volume1/Media/Music:/volume1/Media/Music
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  soulsync:
+    image: boulderbadgedad/soulsync:latest
+    container_name: soulsync-webui
+    restart: unless-stopped
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - UMASK=022
+      - PYTHONPATH=/app
+      - SOULSYNC_CONFIG_PATH=/config/config.json
+      - TZ=${TZ}
+      - SOULSYNC_SPOTIFY_CALLBACK_PORT=8888
+      - SOULSYNC_TIDAL_CALLBACK_PORT=8889
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./soulsync/config:/config
+      - ./soulsync/logs:/app/logs
+      - ./soulsync/downloads:/app/downloads
+      - ./soulsync/Staging:/app/Staging
+      - /volume1/Media/Music:/app/Transfer
+      - soulsync_database:/app/data
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+      slskd:
+        condition: service_started
+    network_mode: service:gluetun
+
+  # ---------------------------------------------------------------------------
+  # Comics & manga: CLU (library manager/downloader), Komga (reader),
+  # Suwayomi (manga sources → CBZ).
+  # ---------------------------------------------------------------------------
+  clucomics:
+    container_name: clucomics
+    logging:
+      driver: "json-file"
+      options:
+        max-size: '20m'
+        max-file: '3'
+    # Pinned to an exact image digest so a redeploy never changes CLU silently.
+    # To update: pull the new tag, test, then replace the digest.
+    image: allaboutduncan/comic-utils-web@sha256:d9804f71aa5b4ab477bb050715b0dc72fe826d62b74533358cb7d8a148cd93fe
+    restart: "unless-stopped"
+    command: ["gunicorn", "-w", "1", "--threads", "8", "-b", "0.0.0.0:5577", "--timeout", "120", "app:app"]
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./clucomics/config:/config
+      - /volume1/Media/clu_downloads:/downloads
+      - /volume1/Media/Comics:/data
+      - /volume1/Media/Manga:/volume1/Media/Manga
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      # CLU has a built-in FlareSolverr. Everything in gluetun's namespace shares
+      # one localhost, and the standalone flaresolverr already owns 8191.
+      - FLARESOLVERR_PORT=8192
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  komga:
+    container_name: komga
+    image: gotson/komga:latest
+    restart: unless-stopped
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./komga:/config
+      - /volume1/Media/Comics:/volume1/Media/Comics
+      - /volume1/Media/Manga:/volume1/Media/Manga
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - KOMGA_CORS_ALLOWEDORIGINS=http://${LAN_IP}:8085
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  suwayomi-server:
+    container_name: suwayomi-server
+    image: ghcr.io/suwayomi/suwayomi-server:preview
+    restart: unless-stopped
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      # Order matters: the downloads mounts must come BEFORE the parent mount.
+      - /volume1/Media/Manga:/home/suwayomi/.local/share/Tachidesk/downloads/Manga
+      - /volume1/Media/Comics:/home/suwayomi/.local/share/Tachidesk/downloads/Comics
+      - ./suwayomi-server:/home/suwayomi/.local/share/Tachidesk
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - FLARESOLVERR_ENABLED=true
+      - FLARESOLVERR_URL=http://0.0.0.0:8191
+      - EXTENSION_STORES=["https://raw.githubusercontent.com/everfio/tachiyomi-extensions/repo/index.min.json"]
+      - DOWNLOAD_AS_CBZ=true
+      - MAX_SOURCES_IN_PARALLEL=12
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  # ---------------------------------------------------------------------------
+  # Bazarr — subtitles for everything Sonarr/Radarr manage.
+  # ---------------------------------------------------------------------------
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./bazarr:/config
+      - /volume1/Media:/Media
+      # Plus the same per-library mounts as qBittorrent (old-style paths).
+      - /volume1/Media/Movies:/volume1/Media/Movies
+      - "/volume1/Media/TV Shows:/volume1/Media/TVShows"
+      - /volume1/Media/Anime:/volume1/Media/Anime
+      - /volume1/Media/Animation:/volume1/Media/Animation
+      - "/volume1/Media/Animated Movies:/volume1/Media/AnimatedMovies"
+      - "/volume1/Media/Anime Movies:/volume1/Media/AnimeMovies"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  # ---------------------------------------------------------------------------
+  # FlareSolverr — solves Cloudflare challenges for Prowlarr indexers.
+  # Reached by Prowlarr at http://172.39.0.2:8191 (gluetun's IP).
+  # ---------------------------------------------------------------------------
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    user: root
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ}
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  # ---------------------------------------------------------------------------
+  # qbit_manage — tags, cleans up and removes finished torrents by rules.
+  # ---------------------------------------------------------------------------
+  qbit_manage:
+    image: ghcr.io/stuffanthings/qbit_manage:latest
+    container_name: qbit_manage
+    user: root
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - QBT_WEB_SERVER=true
+      - QBT_PORT=8282
+    volumes:
+      # Its own folder only. Never also mount ./qbittorrent here: two mounts on
+      # one path means the last one silently wins.
+      - ./qbitmanage:/config
+      - /volume1/Media/Torrents:/Media/Torrents
+      - /volume1/Media/Movies:/volume1/Media/Movies
+      - "/volume1/Media/TV Shows:/volume1/Media/TVShows"
+      - /volume1/Media/Anime:/volume1/Media/Anime
+      - /volume1/Media/Animation:/volume1/Media/Animation
+      - /volume1/Media/Music:/volume1/Media/Music
+      - /volume1/Media/Comics:/volume1/Media/Comics
+      - /volume1/Media/Manga:/volume1/Media/Manga
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    network_mode: service:gluetun
+
+  # ---------------------------------------------------------------------------
+  # Tdarr — transcodes/health-checks the library using the iGPU (QuickSync).
+  # ---------------------------------------------------------------------------
+  tdarr:
+    image: ghcr.io/haveagitgat/tdarr:latest
+    container_name: tdarr
+    user: root
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - internalNode=true      # run a worker node inside the server container
+      - nodeName=nasnode
+    devices:
+      - /dev/dri:/dev/dri      # Intel iGPU for hardware transcoding
+    ports:
+      - 8265:8265              # web UI
+      - 8266:8266              # server port (for extra nodes)
+    volumes:
+      - ./tdarr/server:/app/server
+      - ./tdarr/configs:/app/configs
+      - ./tdarr/logs:/app/logs
+      - /volume1/Media:/Media
+      - /volume1/Media/Transcode:/volume1/Media/Transcode   # scratch space
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.4
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Maintainerr — rules that clean up the Plex library (e.g. watched + old).
+  # ---------------------------------------------------------------------------
+  maintainerr:
+    image: ghcr.io/maintainerr/maintainerr:latest
+    container_name: maintainerr
+    user: 1000:1000            # hard-coded; ideally ${PUID}:${PGID}
+    restart: unless-stopped
+    volumes:
+      - ./maintainerr:/config
+    environment:
+      - TZ=${TZ}
+    ports:
+      - 6246:6246
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.5
+
+# -----------------------------------------------------------------------------
+# Optional / parked services. Uncomment to use, and see the guide first.
+# -----------------------------------------------------------------------------
+#  profilarr:          # quality-profile sync for Sonarr/Radarr
+#    image: santiagosayshey/profilarr:latest
+#    container_name: profilarr
+#    environment: [PUID=${PUID}, PGID=${PGID}, TZ=${TZ}]
+#    volumes: [./profilarr:/config]
+#    network_mode: service:gluetun
+#
+#  minecraft:          # itzg/minecraft-server, port 25565 on gluetun
+#    image: itzg/minecraft-server:latest
+#    environment: [EULA=TRUE, TZ=${TZ}, MEMORY=4G]
+#    volumes: [./minecraft:/data]
+#    network_mode: service:gluetun
+#
+#  ytdl-sub:           # YouTube channels → media library
+#    image: ghcr.io/jmbannon/ytdl-sub:latest
+#    environment: [PUID=${PUID}, PGID=${PGID}, TZ=${TZ}, DOCKER_MODS=linuxserver/mods:universal-cron]
+#    volumes: [./ytdl-sub:/config, /volume1/Media/YouTube:/youtube]
+#    networks: { servarrnetwork: { ipv4_address: 172.39.0.8 } }

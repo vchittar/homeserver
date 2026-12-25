@@ -1,0 +1,98 @@
+# =============================================================================
+#  retro-gaming — RomM (game library) + Romarr (finds games)
+#  Lives at: /volume1/docker/<stack>/docker-compose.yaml   Guide: docs/09-games.md
+# =============================================================================
+name: retro-gaming
+
+networks:
+  default:
+  servarrnetwork:
+    external: true
+
+volumes:
+  romm_db:
+  romm_resources:
+  romm_redis_data:
+
+services:
+  romm-db:
+    image: mariadb:latest
+    container_name: romm-db
+    restart: unless-stopped
+    environment:
+      - MARIADB_ROOT_PASSWORD=${ROMM_DB_ROOT_PASSWORD:?}
+      - MARIADB_DATABASE=romm
+      - MARIADB_USER=romm-user
+      - MARIADB_PASSWORD=${ROMM_DB_PASSWORD:?}
+    volumes:
+      - romm_db:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      start_period: 30s
+      start_interval: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  romm:
+    image: rommapp/romm:latest
+    container_name: romm
+    restart: unless-stopped
+    ports:
+      - 8089:8080
+    environment:
+      - TZ=${TZ}
+      - DB_HOST=romm-db
+      - DB_NAME=romm
+      - DB_USER=romm-user
+      - DB_PASSWD=${ROMM_DB_PASSWORD:?}
+      - ROMM_AUTH_SECRET_KEY=${ROMM_AUTH_SECRET_KEY:?}
+      - HASHEOUS_API_ENABLED=true
+      - IGDB_CLIENT_ID=${IGDB_CLIENT_ID:-}
+      - IGDB_CLIENT_SECRET=${IGDB_CLIENT_SECRET:-}
+      - SCREENSCRAPER_USER=${SCREENSCRAPER_USER:-}
+      - SCREENSCRAPER_PASSWORD=${SCREENSCRAPER_PASSWORD:-}
+      - STEAMGRIDDB_API_KEY=${STEAMGRIDDB_API_KEY:-}
+    volumes:
+      - romm_resources:/romm/resources
+      - romm_redis_data:/redis-data
+      - /volume1/Media/Games:/romm/library
+      - ./romm/assets:/romm/assets
+      - ./romm/config:/romm/config
+    depends_on:
+      romm-db:
+        condition: service_healthy
+        restart: true
+    networks:
+      default:
+      servarrnetwork:
+        ipv4_address: 172.39.0.30
+
+  romarr:
+    image: ghcr.io/blizzhacker/romarr:latest
+    container_name: romarr
+    restart: unless-stopped
+    ports:
+      - 6869:6868   # gluetun already publishes host port 6868
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - UMASK=002
+      - TZ=${TZ}
+      - ROMARR_PASSWORD=${ROMARR_PASSWORD:?}
+      - PROWLARR_URL=http://prowlarr:9696
+      - PROWLARR_API_KEY=${PROWLARR_API_KEY:?}
+      - LIBRARY_KIND=romm
+      - LIBRARY_URL=http://romm:8080
+      - LIBRARY_USERNAME=${ROMM_USER:-}
+      - LIBRARY_PASSWORD=${ROMM_PASS:-}
+      - LIBRARY_PATH=/roms
+      # Add qBittorrent in Romarr's settings: host gluetun, port 8080 (it shares gluetun's network).
+      # Not seeded here: blank logins would get Romarr banned by qBittorrent.
+    volumes:
+      - ./romarr/config:/config
+      - /volume1/Media/Games/roms:/roms
+      - /volume1/Media/Torrents:/Media/Torrents   # must match the path qBittorrent reports
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.31

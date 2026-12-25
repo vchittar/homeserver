@@ -1,0 +1,27 @@
+- greeting:
+    text_size: xl
+    text: Media Server
+- resources:
+    cpu: true
+    memory: true
+    cputemp: true
+    units: imperial
+    uptime: true
+- resources:
+    disk: /app/config
+- search:
+    provider: duckduckgo
+    focus: false
+    target: _blank
+- datetime:
+    text_size: md
+    format:
+      timeStyle: short
+      dateStyle: medium
+- openmeteo:
+    label: Home
+    latitude: {{HOMEPAGE_VAR_WEATHER_LAT}}
+    longitude: {{HOMEPAGE_VAR_WEATHER_LON}}
+    timezone: Etc/UTC   # set to your TZ
+    units: imperial
+    cache: 15

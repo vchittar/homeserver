@@ -1,0 +1,19 @@
+# =============================================================================
+#  MusicBrainz Picard (web GUI) — NOT running (start when tagging music)
+#  Lives at: /volume1/docker/<stack>/docker-compose.yaml   Guide: docs/08-music.md
+# =============================================================================
+services:
+  picard:
+    image: mikenye/picard:latest
+    container_name: picard
+    restart: unless-stopped
+    environment:
+      - PUID=1000
+      - PGID=100
+      - TZ=${TZ}
+    volumes:
+      - ./picard:/config
+      - /volume1/Media/Music:/volume1/Media/Music:rw     # Path to your library
+    ports:
+      - "5800:5800" # Web GUI (Main Access)
+      - "5900:5900" # VNC (Optional)

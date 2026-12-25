@@ -1,0 +1,45 @@
+# =============================================================================
+#  guitar — MyTabs + freetar
+#  Lives at: /volume1/docker/<stack>/docker-compose.yaml   Guide: docs/11-apps.md
+# =============================================================================
+# Guitar stack: self-hosted tab tools.
+# - mytabs:     It's MyTabs (louislam/its-mytabs) - web-based gp/gpx/musicxml tab viewer+player
+# - freetar:    alt frontend to ultimate-guitar.com (kmille2/freetar)
+#
+# No VPN (gluetun) here on purpose: nothing in this stack does P2P/torrent traffic, which is
+# gluetun's job in ../servarr. freetar does scrape ultimate-guitar.com server-side, so if you ever
+# see it get rate-limited/blocked, routing just that container through a VPN is the fix - not
+# worth the added complexity up front.
+#
+# TuxGuitar is intentionally left out: the only Docker image for it (aliustaoglu/tuxguitar) is
+# 8 years stale and needs an X server on the viewing device, not a real headless/web option.
+#
+# mytabs uses a named volume, not a host bind mount: this NAS's shared-folder ACL layer reports
+# ./mytabs/data as 777 to `ls`/`stat` from the host, but mytabs' non-root "deno" user (uid 1993)
+# sees mode 0000 for the same path from inside its mount namespace and can't touch it. A named
+# volume lives under Docker's own storage driver and sidesteps that ACL layer entirely.
+
+volumes:
+  mytabs_data:
+    driver: local
+
+services:
+  mytabs:
+    image: louislam/its-mytabs:1
+    container_name: mytabs
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ}
+    ports:
+      - "47777:47777"
+    volumes:
+      - mytabs_data:/app/data
+
+  freetar:
+    image: kmille2/freetar:latest
+    container_name: freetar
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ}
+    ports:
+      - "22000:22000"

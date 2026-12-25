@@ -1,0 +1,147 @@
+# =============================================================================
+#  dashboard — Homepage start page, reachable privately over Tailscale
+# =============================================================================
+#  Lives at:  /volume1/docker/dashboard/docker-compose.yaml
+#  Guide:     docs/10-dashboard.md, docs/12-remote-access.md
+#
+#  socket-proxy  → read-only, filtered view of the Docker API (Homepage only)
+#  homepage      → the dashboard itself (port 3000 on the LAN)
+#  tailscale-home→ gives the dashboard its own tailnet name + HTTPS cert
+#  dash-stats    → tiny Python service that turns Plex/*arr APIs into lists
+#  glances       → live CPU / RAM / disk / network numbers
+# =============================================================================
+name: dashboard
+
+networks:
+  frontend:
+  servarrnetwork:
+    external: true
+  # The Docker API exposes every container's environment (= secrets), so this
+  # network is internal: only Homepage can reach the socket proxy.
+  dockerapi:
+    internal: true
+
+services:
+  socket-proxy:
+    image: ghcr.io/tecnativa/docker-socket-proxy:latest
+    container_name: socket-proxy
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1   # allow listing containers
+      - INFO=1
+      - EVENTS=1
+      - POST=0         # NO write operations (no start/stop/exec)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - dockerapi
+
+  homepage:
+    image: ghcr.io/gethomepage/homepage:latest
+    container_name: homepage
+    restart: unless-stopped
+    ports:
+      - 3000:3000
+    env_file:
+      - .env
+    environment:
+      # Every hostname/IP you will type in the browser must be listed here,
+      # or Homepage refuses the request ("Host validation failed").
+      - HOMEPAGE_ALLOWED_HOSTS=${LAN_IP}:3000,${TS_IP}:3000,${NAS_TS_NAME}:3000,${DASH_TS_NAME},home
+    volumes:
+      - ./config:/app/config
+      - ./life:/app/public/life:ro   # custom HTML pages shown in iframes
+    depends_on:
+      - socket-proxy
+    networks:
+      frontend:
+      dockerapi:
+      servarrnetwork:
+        # Static so Docker can't hand out an address reserved by a stopped container.
+        ipv4_address: 172.39.0.20
+
+  # Sidecar pattern from https://github.com/tailscale-dev/ScaleTail:
+  # this container joins your tailnet as a separate machine called "home"
+  # and reverse-proxies to Homepage/Obsidian with automatic HTTPS.
+  tailscale-home:
+    image: tailscale/tailscale:latest
+    container_name: tailscale-home
+    hostname: home
+    restart: unless-stopped
+    environment:
+      - TS_HOSTNAME=home
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_USERSPACE=true
+      - TS_AUTH_ONCE=true
+      - TS_BOOT_TIMEOUT=24h
+      - TS_ENABLE_HEALTH_CHECK=true
+      - TS_LOCAL_ADDR_PORT=127.0.0.1:41234
+      # First run only: add TS_AUTHKEY=tskey-auth-... (from the Tailscale admin
+      # console) or watch `docker logs tailscale-home` for a login link.
+    volumes:
+      - ./tailscale-home/config:/config:ro    # serve.json (what to publish)
+      - ./tailscale-home/state:/var/lib/tailscale   # the device identity — back this up, never commit it
+    networks:
+      - frontend
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:41234/healthz"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  dash-stats:
+    image: python:3-alpine
+    container_name: dash-stats
+    restart: unless-stopped
+    user: ${PUID}:${PGID}
+    read_only: true                       # hardened: no writes, no capabilities
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["python", "-u", "/app/dash_stats.py"]
+    environment:
+      - PLEX_URL=http://${LAN_IP}:32400
+      - SONARR_URL=http://gluetun:8989    # VPN'd apps are reached via gluetun's name
+      - RADARR_URL=http://gluetun:7878
+      - PROWLARR_URL=http://prowlarr:9696
+      - SEERR_URL=http://${LAN_IP}:5055
+      - BAZARR_URL=http://gluetun:6767
+      - PLEX_TOKEN=${HOMEPAGE_VAR_PLEX_TOKEN}
+      - SONARR_KEY=${HOMEPAGE_VAR_SONARR_KEY}
+      - RADARR_KEY=${HOMEPAGE_VAR_RADARR_KEY}
+      - PROWLARR_KEY=${HOMEPAGE_VAR_PROWLARR_KEY}
+      - SEERR_KEY=${HOMEPAGE_VAR_SEERR_KEY}
+      - BAZARR_KEY=${HOMEPAGE_VAR_BAZARR_KEY}
+      - FAREBOX_ICS=${FAREBOX_ICS}
+      - TZ=${TZ}
+      - WEATHER_LAT=${WEATHER_LAT}
+      - WEATHER_LON=${WEATHER_LON}
+    volumes:
+      - ./dash-stats:/app:ro
+      - ./dash-stats:/media:ro
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.22
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:8080/ok || exit 1
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+  # Host network so it sees the NAS's real traffic; it listens only on the
+  # servarrnetwork gateway (172.39.0.1), never on the LAN address.
+  glances:
+    image: nicolargo/glances:latest
+    container_name: glances
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    mem_limit: 384m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # Note: the image's built-in health check calls localhost:61208, but glances
+    #   listens on 172.39.0.1, so it reports "unhealthy" while working fine.
+    environment:
+      - TZ=${TZ}
+      - GLANCES_OPT=-w -B 172.39.0.1 -p 61208 -t 5 --disable-webui --disable-plugin containers,ports,cloud,wifi,smart,ip,folders,raid,gpu,connections,irq

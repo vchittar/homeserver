@@ -1,0 +1,93 @@
+# =============================================================================
+#  livetv — Live TV into Plex (Tvheadend + Antennas + Dispatcharr + Sportarr)
+#  Lives at: /volume1/docker/<stack>/docker-compose.yaml   Guide: docs/06-live-tv.md
+# =============================================================================
+name: livetv
+
+networks:
+  servarrnetwork:
+    external: true
+
+volumes:
+  dispatcharr_data:
+    external: true
+    name: dispatcharr_dispatcharr_data
+
+services:
+  dispatcharr:
+    image: ghcr.io/dispatcharr/dispatcharr:latest
+    container_name: dispatcharr
+    restart: unless-stopped
+    ports:
+      - 9191:9191
+    environment:
+      - TZ=${TZ}
+      - DISPATCHARR_ENV=aio
+      - REDIS_HOST=localhost
+      - CELERY_BROKER_URL=redis://localhost:6379/0
+      - DISPATCHARR_LOG_LEVEL=info
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - dispatcharr_data:/data
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.40
+
+  tvheadend:
+    image: lscr.io/linuxserver/tvheadend:latest
+    container_name: tvheadend
+    restart: unless-stopped
+    ports:
+      - 9981:9981   # web UI and streams
+      - 9982:9982   # HTSP (Kodi etc.)
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - ./tvheadend/config:/config
+      - ./tvheadend/recordings:/recordings
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.41
+
+  # Presents Tvheadend to Plex as an HDHomeRun tuner
+  antennas:
+    image: thejf/antennas:latest
+    container_name: antennas
+    restart: unless-stopped
+    ports:
+      - 5004:5004
+    environment:
+      - ANTENNAS_URL=http://${LAN_IP}:5004
+      - TVHEADEND_URL=http://${TVH_PLEX_USER}:${TVH_PLEX_PASS}@tvheadend:9981
+      # Plex uses host networking, so streams need the LAN address
+      - TVHEADEND_STREAM_URL=http://${TVH_PLEX_USER}:${TVH_PLEX_PASS}@${LAN_IP}:9981
+      - TUNER_COUNT=2
+      - DEVICE_UUID=${ANTENNAS_UUID}
+    depends_on:
+      - tvheadend
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.42
+
+  sportarr:
+    image: sportarr/sportarr:latest
+    container_name: sportarr
+    restart: unless-stopped
+    ports:
+      - 1867:1867
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - UMASK=002
+      - TZ=${TZ}
+    volumes:
+      - ./sportarr/config:/config
+      - /volume1/Media:/Media   # single mount so torrent imports can hardlink; matches qBittorrent's paths
+    networks:
+      servarrnetwork:
+        ipv4_address: 172.39.0.43

@@ -1,0 +1,60 @@
+title: Media Server
+theme: dark
+color: slate
+headerStyle: boxedWidgets
+target: _blank
+fullWidth: true
+maxGroupColumns: 4
+maxBookmarkGroupColumns: 4
+disableCollapse: true
+hideVersion: true
+quicklaunch:
+  searchDescriptions: true
+  provider: duckduckgo
+  mobileButtonPosition: bottom-right
+layout:
+  "Home":
+    tab: Home
+    header: false
+    style: row
+    columns: 1
+  "Life":
+    tab: Life
+    header: false
+    style: row
+    columns: 1
+  "News":
+    tab: News
+    header: false
+    style: row
+    columns: 1
+  "Manage":
+    tab: Manage
+    header: false
+    style: row
+    columns: 1
+  "System":
+    tab: System
+    header: false
+    style: row
+    columns: 1
+  "Watch":
+    tab: System
+  "Read, listen & play":
+    tab: System
+  "Movies & TV":
+    tab: System
+  "Downloads & processing":
+    tab: System
+  "Live TV setup":
+    tab: System
+  "Maintenance":
+    tab: System
+  "Your NAS":
+    tab: System
+  "Streaming":
+    tab: System
+  "Media sites":
+    tab: System
+  "Social":
+    tab: System

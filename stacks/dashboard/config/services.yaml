@@ -1,0 +1,252 @@
+# Each tab is one page from ../life, drawn full width. The extra widgets under it are hidden:
+# they are how the page gets its data (from ../dash-stats).
+- Home:
+    - Home:
+        widgets:
+          - type: iframe
+            name: home
+            src: /life/home.html
+            classes: h-screen
+          - type: customapi
+            url: http://dash-stats:8080/home
+            refreshInterval: 86400000
+            mappings: []
+          - type: customapi
+            url: http://dash-stats:8080/home-live
+            refreshInterval: 86400000
+            mappings: []
+
+- Life:
+    - Life:
+        widgets:
+          - type: iframe
+            name: life
+            src: /life/index.html
+            classes: h-screen
+          - type: customapi
+            url: http://dash-stats:8080/life
+            refreshInterval: 86400000
+            mappings: []
+
+- News:
+    - News:
+        widgets:
+          - type: iframe
+            name: news
+            src: /life/news.html
+            classes: h-screen
+          - type: customapi
+            url: http://dash-stats:8080/news
+            refreshInterval: 86400000
+            mappings: []
+          - type: customapi
+            url: http://dash-stats:8080/sports
+            refreshInterval: 86400000
+            mappings: []
+          - type: customapi
+            url: http://dash-stats:8080/markets
+            refreshInterval: 86400000
+            mappings: []
+
+- Manage:
+    - Manage:
+        widgets:
+          - type: iframe
+            name: manage
+            src: /life/manage.html
+            classes: h-screen
+          - type: customapi
+            url: http://dash-stats:8080/manage
+            refreshInterval: 86400000
+            mappings: []
+
+- System:
+    - System:
+        widgets:
+          - type: iframe
+            name: system
+            src: /life/system.html
+            classes: h-screen
+          - type: customapi
+            url: http://dash-stats:8080/system
+            refreshInterval: 86400000
+            mappings: []
+          - type: customapi
+            url: http://socket-proxy:2375/containers/json?all=1&filters=%7B%22status%22%3A%5B%22exited%22%2C%22dead%22%2C%22created%22%2C%22restarting%22%5D%7D
+            refreshInterval: 86400000
+            mappings: []
+
+# The apps. The pages above read this list, so add, rename or remove apps here.
+# Homepage doesn't draw these groups itself (custom.css hides them), but its search still finds them.
+- Watch:
+    - Plex:
+        icon: plex.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:32400/web
+        description: Movies, shows and live TV
+        server: nas
+        container: plex
+    - Requests (Seerr):
+        icon: seerr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:5055
+        description: Request a movie or show
+        server: nas
+        container: seerr
+
+- Read, listen & play:
+    - Obsidian:
+        icon: obsidian.png
+        href: https://{{HOMEPAGE_VAR_DASH_TS_NAME}}:8443
+        description: Notes
+        server: nas
+        container: obsidian
+    - Komga:
+        icon: komga.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:25600
+        description: Comics and manga
+        server: nas
+        container: komga
+    - Suwayomi:
+        icon: suwayomi.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:4567
+        description: Manga reader and downloads
+        server: nas
+        container: suwayomi-server
+    - SoulSync:
+        icon: mdi-music
+        href: http://{{HOMEPAGE_VAR_HOST}}:8008
+        description: Music discovery
+        server: nas
+        container: soulsync-webui
+    - RomM:
+        icon: romm.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:8089
+        description: Retro games
+        server: nas
+        container: romm
+    - MyTabs:
+        icon: mdi-guitar-electric
+        href: http://{{HOMEPAGE_VAR_HOST}}:47777
+        description: Guitar tabs
+        server: nas
+        container: mytabs
+    - Farebox:
+        icon: mdi-application
+        href: https://{{HOMEPAGE_VAR_NAS_TS_NAME}}:8443/dashboard
+        description: Personal web app
+        server: nas
+        container: farebox-app-1
+
+- Movies & TV:
+    - Sonarr:
+        icon: sonarr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:8989
+        description: TV shows
+        server: nas
+        container: sonarr
+    - Radarr:
+        icon: radarr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:7878
+        description: Movies
+        server: nas
+        container: radarr
+    - Prowlarr:
+        icon: prowlarr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:9696
+        description: Indexers
+        server: nas
+        container: prowlarr
+    - Bazarr:
+        icon: bazarr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:6767
+        description: Subtitles
+        server: nas
+        container: bazarr
+
+- Downloads & processing:
+    - qBittorrent:
+        icon: qbittorrent.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:8080
+        description: Torrents (via VPN)
+        server: nas
+        container: qbittorrent
+    - Tdarr:
+        icon: tdarr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:8265
+        description: Transcoding
+        server: nas
+        container: tdarr
+    - slskd:
+        icon: slskd.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:5030
+        description: Soulseek downloads
+        server: nas
+        container: slskd
+    - Romarr:
+        icon: mdi-gamepad-variant
+        href: http://{{HOMEPAGE_VAR_HOST}}:6869
+        description: Finds games for RomM
+        server: nas
+        container: romarr
+
+- Live TV setup:
+    - Dispatcharr:
+        icon: dispatcharr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:9191
+        description: Channels and streams for Plex
+        server: nas
+        container: dispatcharr
+    - Sportarr:
+        icon: mdi-trophy
+        href: http://{{HOMEPAGE_VAR_HOST}}:1867
+        description: Finds and records sports
+        server: nas
+        container: sportarr
+    - Tvheadend:
+        icon: tvheadend.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:9981
+        description: Channel sources and recording
+        server: nas
+        container: tvheadend
+    - Antennas:
+        icon: mdi-antenna
+        href: http://{{HOMEPAGE_VAR_HOST}}:5004
+        description: Shows Tvheadend to Plex
+        server: nas
+        container: antennas
+
+- Maintenance:
+    - Maintainerr:
+        icon: maintainerr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:6246
+        description: Library cleanup rules
+        server: nas
+        container: maintainerr
+    - qbit_manage:
+        icon: mdi-broom
+        href: http://{{HOMEPAGE_VAR_HOST}}:8282
+        description: Torrent cleanup
+        server: nas
+        container: qbit_manage
+    - Agregarr:
+        icon: agregarr.png
+        href: http://{{HOMEPAGE_VAR_HOST}}:7171
+        description: Plex collections
+        server: nas
+        container: agregarr
+    - Comic Utils:
+        icon: mdi-book-cog
+        href: http://{{HOMEPAGE_VAR_HOST}}:5577
+        description: Comic library tools
+        server: nas
+        container: clucomics
+    - Gluetun:
+        icon: gluetun.png
+        description: VPN tunnel
+        server: nas
+        container: gluetun
+    - FlareSolverr:
+        icon: flaresolverr.png
+        description: Helps indexers past Cloudflare
+        server: nas
+        container: flaresolverr
+

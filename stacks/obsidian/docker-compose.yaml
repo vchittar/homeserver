@@ -1,0 +1,49 @@
+# =============================================================================
+#  obsidian — Obsidian in the browser + CouchDB for LiveSync
+#  Lives at: /volume1/docker/<stack>/docker-compose.yaml   Guide: docs/11-apps.md
+# =============================================================================
+name: obsidian
+
+# Obsidian's desktop app in a browser tab. No LAN port is published: it is reached at
+# https://home.<your-tailnet>.ts.net:8443 through dashboard's tailscale-home container.
+services:
+  obsidian:
+    image: lscr.io/linuxserver/obsidian:latest
+    container_name: obsidian
+    restart: unless-stopped
+    environment:
+      - PUID=1000
+      - PGID=10
+      - TZ=${TZ}
+      - CUSTOM_USER=${OBSIDIAN_USER:?set in .env}
+      - PASSWORD=${OBSIDIAN_PASS:?set in .env}
+      - TITLE=Obsidian
+    volumes:
+      - ./config:/config
+      - ./vaults:/vaults   # keep your notes here: plain files, easy to back up
+    shm_size: 1gb
+    mem_limit: 2g
+    cpus: 2
+    networks:
+      - dashboard_frontend
+
+  # Sync database for the Self-hosted LiveSync plugin (iPhone <-> NAS).
+  # Reached at https://home.<your-tailnet>.ts.net:8444 over Tailscale; no LAN port.
+  obsidian-sync:
+    image: couchdb:3
+    container_name: obsidian-sync
+    restart: unless-stopped
+    environment:
+      - COUCHDB_USER=${COUCHDB_USER:?set in .env}
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?set in .env}
+      - TZ=${TZ}
+    volumes:
+      - ./sync/data:/opt/couchdb/data
+      - ./sync/config:/opt/couchdb/etc/local.d
+    mem_limit: 1g
+    networks:
+      - dashboard_frontend
+
+networks:
+  dashboard_frontend:
+    external: true

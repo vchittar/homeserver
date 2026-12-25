@@ -1,0 +1,65 @@
+# =============================================================================
+#  plex — Plex + Seerr (requests) + Agregarr (collections)
+#  Lives at: /volume1/docker/<stack>/docker-compose.yaml   Guide: docs/05-plex-and-requests.md
+#  On the NAS this folder is called plex-docker/.
+# =============================================================================
+services:
+  plex:
+    image: lscr.io/linuxserver/plex:latest
+    container_name: plex
+    network_mode: host
+    environment:
+      - PUID=1000
+      - PGID=100
+      - TZ=${TZ}
+      - VERSION=docker
+      # One-time claim token from https://plex.tv/claim (valid 4 minutes).
+      # Keep the token in .env; never paste it here.
+      - PLEX_CLAIM=${PLEX_CLAIM}
+    ports:
+      - 32400:32400
+    devices:
+     - /dev/dri:/dev/dri # QuickSync
+    volumes:
+      - ./plex:/config
+      - "/volume1/Media/Animated Movies:/volume1/Media/AnimatedMovies"
+      - "/volume1/Media/Anime Movies:/volume1/Media/AnimeMovies"
+      - /volume1/Media/Animation:/volume1/Media/Animation
+      - /volume1/Media/Anime:/volume1/Media/Anime
+      - /volume1/Media/Music:/volume1/Media/Music
+      - /volume1/Media/Movies:/volume1/Media/Movies
+      - "/volume1/Media/TV Shows:/volume1/Media/TVShows"
+      # + one line per extra language library, e.g.
+      # - "/volume1/Media/<Language> Movies:/volume1/Media/<Language>Movies"
+    restart: unless-stopped
+
+  seerr:
+    image: ghcr.io/seerr-team/seerr:latest
+    init: true
+    container_name: seerr
+    environment:
+      - PUID=1000
+      - PGID=100
+      - TZ=${TZ}
+    volumes:
+      - ./overseer/config:/app/config
+    ports:
+      - 5055:5055
+    restart: unless-stopped
+
+  agregarr:
+    image: bitr8/agregarr:latest
+    container_name: agregarr
+    environment:
+      - PUID=1000
+      - PGID=100
+      - TZ=${TZ}
+    volumes:
+      - ./agregarr:/app/config
+    ports:
+      - 7171:7171
+    restart: unless-stopped
+
+# Optional extras (uncomment to use):
+#   tautulli:   lscr.io/linuxserver/tautulli  — Plex watch stats, port 8181
+#   jellyfin:   jellyfin/jellyfin             — open-source Plex alternative, port 8096
