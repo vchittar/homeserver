@@ -33,7 +33,8 @@ services:
   # ---------------------------------------------------------------------------
   gluetun:
     image: qmcgaw/gluetun
-    # Pinned on purpose: "never" means `docker compose pull` will not update it.
+    # Held back on purpose: "never" means `docker compose pull` will not update it.
+    # (Not a true pin; a version tag like qmcgaw/gluetun:v3.40.0 would be.)
     # Updating gluetun recreates every container that shares its network, so do
     # it deliberately (see docs/13-operations.md → "Updating gluetun").
     pull_policy: never
@@ -48,7 +49,7 @@ services:
     ports:
       # Web UIs of the containers that live inside gluetun's network.
       - 8080:8080     # qBittorrent web UI
-      - 6881:6881     # qBittorrent listen port (the real one is synced by qbt-port-sync)
+      - 6881:6881     # not needed: the VPN's forwarded port reaches qBittorrent through the tunnel
       - 8989:8989     # Sonarr
       - 7878:7878     # Radarr
       - 6767:6767     # Bazarr

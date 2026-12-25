@@ -108,9 +108,10 @@ If a new version breaks something:
 
 ### Updating the *pinned* images
 
-Two images are pinned on purpose, because updating them is riskier than usual.
+Two images are held back on purpose, because updating them is riskier than usual.
 
-**gluetun** (`pull_policy: never`)
+**gluetun** (`pull_policy: never`: Compose won't pull it, but this is not a version pin. Pinning a tag such as
+`qmcgaw/gluetun:v3.40.0` is better, and then updating means editing that tag.)
 
 Twelve containers share gluetun's network. When gluetun is recreated, *all of them* are recreated too, and they lose network access until the tunnel is back.
 
@@ -242,41 +243,68 @@ sudo docker run --rm -v /root/.restic:/pw:ro -v /mnt/@usb/sdX1/restic:/repo \
 **The script** (`/volume1/docker/_backup/backup.sh`):
 
 ```bash
-#!/bin/sh
+#!/usr/bin/env bash
 # Nightly backup of everything that is hard to recreate. Media is NOT included.
-set -eu
-STAMP=$(date +%F)
-STAGE=/volume1/backups/stage
-mkdir -p "$STAGE/volumes"
+#   -e  stop on any error          -u  unset variable = error
+#   -o pipefail  a pipeline fails if ANY command in it fails. Without it,
+#   `docker exec db-dump | gzip` "succeeds" with an empty file when the dump fails.
+set -Eeuo pipefail
+trap 'echo "$(date +%F) BACKUP FAILED at line $LINENO" >&2' ERR
 
-# 1) Named volumes → tarballs (quick; DBs dumped logically)
-docker exec romm-db sh -c 'mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" --all-databases' | gzip > "$STAGE/volumes/romm.sql.gz"
-# Postgres (any app stack with a "db" service). The live data folder is also backed up, but a dump is the copy
-# that's guaranteed consistent. Repeat this line for each Postgres container.
-docker exec farebox-db-1 sh -c 'pg_dumpall -U "$POSTGRES_USER"' | gzip > "$STAGE/volumes/farebox-pg.sql.gz"
+DEST=/mnt/@usb/sdX1                 # the backup disk's mount point
+STAGE=/volume1/backups/stage
+STAMP=$(date +%F)
+
+# 0) Preflight: is the backup disk really mounted? If not, $DEST is just an empty
+#    folder on the NAS, and "backing up" into it would silently fill the NAS instead.
+mountpoint -q "$DEST" || { echo "ERROR: $DEST is not mounted" >&2; exit 1; }
+rm -rf "$STAGE" && mkdir -p "$STAGE/volumes"
+
+# A dump that is suspiciously small is treated as a failure, not a backup.
+check_dump() { # $1 = file
+  local size; size=$(stat -c %s "$1")
+  [ "$size" -gt 1024 ] || { echo "ERROR: $1 is only $size bytes" >&2; exit 1; }
+  gzip -t "$1"
+}
+
+# 1) Databases: logical dumps are the copy that is guaranteed consistent
+docker exec romm-db sh -c 'mariadb-dump -uroot -p"$MARIADB_ROOT_PASSWORD" --all-databases --single-transaction' \
+  | gzip > "$STAGE/volumes/romm.sql.gz"
+check_dump "$STAGE/volumes/romm.sql.gz"
+
+# Postgres: repeat for each Postgres container you run (name from `docker ps`)
+# docker exec <app>-db-1 sh -c 'pg_dumpall -U "$POSTGRES_USER"' | gzip > "$STAGE/volumes/<app>-pg.sql.gz"
+# check_dump "$STAGE/volumes/<app>-pg.sql.gz"
+
+# Named volumes → tarballs
 for v in romm_resources dispatcharr_dispatcharr_data mytabs_data soulsync_database; do
   docker run --rm -v "$v":/data:ro -v "$STAGE/volumes":/out alpine tar czf "/out/$v.tgz" -C /data .
 done
 
-# 2) Everything in /volume1/docker + the staged volumes → restic
-docker run --rm \
-  -v /root/.restic:/pw:ro \
-  -v /mnt/@usb/sdX1/restic:/repo \
-  -v /volume1/docker:/src/docker:ro \
-  -v "$STAGE":/src/stage:ro \
-  restic/restic -r /repo --password-file /pw/password backup /src \
-    --tag nightly \
-    --exclude '*/logs/*' --exclude '*/Cache/*' --exclude '*/cache/*' \
-    --exclude '*/MediaCover/*' --exclude '*/transcode*' \
-    --exclude '/src/docker/*/Library/Application Support/Plex Media Server/Cache'
+# 2) Everything in /volume1/docker + the staged dumps → restic
+restic() {
+  docker run --rm -v /root/.restic:/pw:ro -v "$DEST/restic":/repo \
+    -v /volume1/docker:/src/docker:ro -v "$STAGE":/src/stage:ro \
+    restic/restic -r /repo --password-file /pw/password "$@"
+}
+restic backup /src --tag nightly \
+  --exclude '*/logs/*' --exclude '*/Cache/*' --exclude '*/cache/*' \
+  --exclude '*/MediaCover/*' --exclude '*/transcode*' \
+  --exclude '/src/docker/*/Library/Application Support/Plex Media Server/Cache'
 
 # 3) Keep 7 daily, 4 weekly, 6 monthly snapshots
-docker run --rm -v /root/.restic:/pw:ro -v /mnt/@usb/sdX1/restic:/repo \
-  restic/restic -r /repo --password-file /pw/password forget --prune \
-    --keep-daily 7 --keep-weekly 4 --keep-monthly 6
+restic forget --prune --keep-daily 7 --keep-weekly 4 --keep-monthly 6
 
+# 4) Verify the repository itself (reads 5% of the data each night, so all of it monthly-ish)
+restic check --read-data-subset=5%
+
+date +%s > "$DEST/last-backup-ok"     # for an age check: alert if this is older than ~2 days
 echo "$STAMP backup OK"
 ```
+
+> **SQLite apps (the \*arrs, Komga, Bazarr…)** are copied while running. That's usually fine, but the
+> guaranteed-good copy is each app's own scheduled backup: **System → Backup** in Sonarr/Radarr/Prowlarr/Bazarr
+> writes a zip into `config/Backups/` weekly, and restic picks those up. Restore from those zips first.
 
 **Schedule it.** Either use the **UGOS Task Scheduler** (if your UGOS version has one) or root's crontab:
 

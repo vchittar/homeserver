@@ -43,7 +43,7 @@ flowchart LR
 
 | Container | Image | Port(s) on the NAS | Network | Config folder |
 |---|---|---|---|---|
-| `gluetun` | `qmcgaw/gluetun` (pinned, `pull_policy: never`) | all VPN'd apps' UIs (see list) | `servarrnetwork` · `172.39.0.2` | `servarr/gluetun/` |
+| `gluetun` | `qmcgaw/gluetun` (`pull_policy: never`; pin a version, see below) | all VPN'd apps' UIs (see list) | `servarrnetwork` · `172.39.0.2` | `servarr/gluetun/` |
 | `qbt-port-sync` | `curlimages/curl` | none | shares gluetun | script: `servarr/qbt-port-sync.sh` |
 | `deunhealth` | `qmcgaw/deunhealth` | none | `none` | none (uses the Docker socket) |
 
@@ -59,7 +59,9 @@ Torrents and Soulseek work much better when other peers can connect **to** you. 
 
 ProtonVPN supports **NAT-PMP port forwarding** on its **P2P servers**. gluetun asks the server for a port, writes it to `/gluetun/forwarded_port`, and keeps the mapping alive. Two catches:
 
-- The port is **random** and **changes on every reconnect**. That's why `qbt-port-sync` exists.
+- The port is **random** and **changes on every reconnect**. gluetun opens whatever port it gets in its own
+  firewall automatically; the missing piece is telling **qBittorrent** to listen on it. That's all `qbt-port-sync`
+  does (via qBittorrent's Web API). `FIREWALL_VPN_INPUT_PORTS` and a `6881:6881` mapping play no part in it.
 - It only works on P2P servers. That's why `PORT_FORWARD_ONLY=on` is set, along with a fairly wide `SERVER_COUNTRIES` list (more eligible servers means fewer days stuck on one bad node).
 
 ---
@@ -90,7 +92,7 @@ nano .env
 OPENVPN_USER=abc123XYZ+pmp
 OPENVPN_PASSWORD=<openvpn-password>
 LAN_SUBNET=192.168.1.0/24     # your home network
-FIREWALL_VPN_INPUT_PORTS=6881 # placeholder; qbt-port-sync replaces it
+FIREWALL_VPN_INPUT_PORTS=6881 # optional, not needed with port forwarding: gluetun opens the forwarded port itself
 ```
 
 > 🔒 `.env` is git-ignored. Never paste its contents into an issue, a chat or a screenshot.
@@ -277,7 +279,7 @@ docker start gluetun
 
 ## Updating gluetun deliberately
 
-The service is pinned with `pull_policy: never`, so `docker compose pull` and `up -d` **never** fetch a newer gluetun on their own. That's intentional: a new gluetun image means recreating gluetun **and all 12 containers that share it**.
+The service has `pull_policy: never`, so `docker compose pull` and `up -d` **never** fetch a newer gluetun on their own. That is *not* a pin: a manual `docker pull qmcgaw/gluetun` still gets whatever is newest. For a real pin use a version tag (`qmcgaw/gluetun:v3.40.0`) or a digest (`qmcgaw/gluetun@sha256:…`). That's intentional: a new gluetun image means recreating gluetun **and all 12 containers that share it**.
 
 When you *do* want to update:
 
